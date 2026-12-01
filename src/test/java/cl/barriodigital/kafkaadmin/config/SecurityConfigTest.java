@@ -3,6 +3,7 @@ package cl.barriodigital.kafkaadmin.config;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -22,6 +23,7 @@ import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
@@ -56,6 +58,16 @@ class SecurityConfigTest {
         @GetMapping("/api/kafka/ping")
         String ping() {
             return "pong";
+        }
+
+        @PostMapping("/internal/events")
+        String internalEvent() {
+            return "ok";
+        }
+
+        @PostMapping("/internal/otra-ruta")
+        String internalOther() {
+            return "no";
         }
     }
 
@@ -115,6 +127,19 @@ class SecurityConfigTest {
     @Test
     void unaRutaDesconocidaSinTokenTambienExigeAutenticacion() throws Exception {
         mockMvc.perform(get("/cualquier/cosa"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void laPublicacionInternaDeEventosNoExigeToken() throws Exception {
+        mockMvc.perform(post("/internal/events"))
+                .andExpect(status().isOk())
+                .andExpect(content().string("ok"));
+    }
+
+    @Test
+    void otrasRutasInternasSiguenExigiendoToken() throws Exception {
+        mockMvc.perform(post("/internal/otra-ruta"))
                 .andExpect(status().isUnauthorized());
     }
 }
