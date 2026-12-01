@@ -2,16 +2,24 @@ package cl.barriodigital.kafkaadmin.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
-import org.apache.kafka.clients.producer.MockProducer;
-import org.apache.kafka.common.serialization.StringSerializer;
+import org.apache.kafka.clients.producer.Producer;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.clients.producer.RecordMetadata;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import cl.barriodigital.kafkaadmin.config.PublishingProperties;
 import cl.barriodigital.kafkaadmin.dto.PublishEventRequest;
@@ -25,12 +33,13 @@ class EventPublisherServiceTest {
     private static final PublishingProperties PROPERTIES =
             new PublishingProperties(List.of("requests.events", "audit.timeline"), Duration.ofMillis(200));
 
-    private MockProducer<String, String> producer;
+    private Producer<String, String> producer;
     private EventPublisherService service;
 
+    @SuppressWarnings("unchecked")
     @BeforeEach
     void setUp() {
-        producer = new MockProducer<>(true, new StringSerializer(), new StringSerializer());
+        producer = mock(Producer.class);
         service = new EventPublisherService(producer, PROPERTIES, JsonMapper.builder().build());
     }
 
@@ -43,26 +52,48 @@ class EventPublisherServiceTest {
         return payload;
     }
 
+    private static RecordMetadata confirmation(String topic, int partition, long offset) {
+        RecordMetadata metadata = mock(RecordMetadata.class);
+        when(metadata.topic()).thenReturn(topic);
+        when(metadata.partition()).thenReturn(partition);
+        when(metadata.offset()).thenReturn(offset);
+        return metadata;
+    }
+
+    @SuppressWarnings("unchecked")
+    private ArgumentCaptor<ProducerRecord<String, String>> publishedRecord(String topic) {
+        when(producer.send(any(ProducerRecord.class)))
+                .thenReturn(CompletableFuture.completedFuture(confirmation(topic, 1, 7)));
+        ArgumentCaptor<ProducerRecord<String, String>> captor = ArgumentCaptor.forClass(ProducerRecord.class);
+        service.publish(new PublishEventRequest(topic, "15", payload()));
+        verify(producer).send(captor.capture());
+        return captor;
+    }
+
     @Test
     void publicaElPayloadTalCualConSuClave() {
-        PublishedEventResponse response =
-                service.publish(new PublishEventRequest("requests.events", "15", payload()));
+        ProducerRecord<String, String> record = publishedRecord("requests.events").getValue();
 
-        assertThat(producer.history()).hasSize(1);
-        var record = producer.history().get(0);
         assertThat(record.topic()).isEqualTo("requests.events");
         assertThat(record.key()).isEqualTo("15");
         // Se compara el contenido, no el texto: el orden de los campos del JSON no importa a los consumidores.
         assertThat(JsonMapper.builder().build().readValue(record.value(), Map.class)).isEqualTo(payload());
-        assertThat(response.topic()).isEqualTo("requests.events");
-        assertThat(response.key()).isEqualTo("15");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void respondeConLaUbicacionQueConfirmoKafka() {
+        when(producer.send(any(ProducerRecord.class)))
+                .thenReturn(CompletableFuture.completedFuture(confirmation("requests.events", 2, 42)));
+
+        PublishedEventResponse response = service.publish(new PublishEventRequest("requests.events", "15", payload()));
+
+        assertThat(response).isEqualTo(new PublishedEventResponse("requests.events", "15", 2, 42));
     }
 
     @Test
     void publicaEnElSegundoTopicoPermitido() {
-        service.publish(new PublishEventRequest("audit.timeline", "15", payload()));
-
-        assertThat(producer.history()).extracting(r -> r.topic()).containsExactly("audit.timeline");
+        assertThat(publishedRecord("audit.timeline").getValue().topic()).isEqualTo("audit.timeline");
     }
 
     @Test
@@ -71,12 +102,14 @@ class EventPublisherServiceTest {
                 .isInstanceOf(InvalidKafkaRequestException.class)
                 .hasMessageContaining("otro.topico");
 
-        assertThat(producer.history()).isEmpty();
+        verifyNoInteractions(producer);
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void siKafkaRechazaElMensajeResponde502() {
-        producer.errorNext(new RuntimeException("sin réplicas suficientes"));
+        when(producer.send(any(ProducerRecord.class)))
+                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("sin réplicas suficientes")));
 
         assertThatThrownBy(() -> service.publish(new PublishEventRequest("requests.events", "15", payload())))
                 .isInstanceOf(KafkaOperationException.class)
@@ -84,11 +117,21 @@ class EventPublisherServiceTest {
     }
 
     @Test
-    void siKafkaNoConfirmaAntesDelPlazoResponde502() {
-        MockProducer<String, String> silent = new MockProducer<>(false, new StringSerializer(), new StringSerializer());
-        EventPublisherService slow = new EventPublisherService(silent, PROPERTIES, JsonMapper.builder().build());
+    @SuppressWarnings("unchecked")
+    void siSendFallaDeFormaSincronaResponde502() {
+        when(producer.send(any(ProducerRecord.class))).thenThrow(new IllegalStateException("sin metadatos"));
 
-        assertThatThrownBy(() -> slow.publish(new PublishEventRequest("requests.events", "15", payload())))
+        assertThatThrownBy(() -> service.publish(new PublishEventRequest("requests.events", "15", payload())))
+                .isInstanceOf(KafkaOperationException.class)
+                .hasMessageContaining("sin metadatos");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void siKafkaNoConfirmaAntesDelPlazoResponde502() {
+        when(producer.send(any(ProducerRecord.class))).thenReturn(new CompletableFuture<RecordMetadata>());
+
+        assertThatThrownBy(() -> service.publish(new PublishEventRequest("requests.events", "15", payload())))
                 .isInstanceOf(KafkaOperationException.class)
                 .hasMessageContaining("no respondió a tiempo");
     }
