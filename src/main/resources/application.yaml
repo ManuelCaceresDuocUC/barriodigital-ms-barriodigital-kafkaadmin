@@ -37,6 +37,12 @@ barriodigital:
       topics:
         - requests.events
         - audit.timeline
+    publishing:
+      # Tópicos en los que los demás microservicios pueden publicar por POST /internal/events.
+      topics:
+        - requests.events
+        - audit.timeline
+      send-timeout: ${KAFKA_PUBLISH_TIMEOUT:5s}
     provisioning:
       enabled: ${KAFKA_PROVISIONING_ENABLED:true}
       topics:
