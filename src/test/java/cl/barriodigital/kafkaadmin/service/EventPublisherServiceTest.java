@@ -62,8 +62,8 @@ class EventPublisherServiceTest {
 
     @SuppressWarnings("unchecked")
     private ArgumentCaptor<ProducerRecord<String, String>> publishedRecord(String topic) {
-        when(producer.send(any(ProducerRecord.class)))
-                .thenReturn(CompletableFuture.completedFuture(confirmation(topic, 1, 7)));
+        RecordMetadata metadata = confirmation(topic, 1, 7);
+        when(producer.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(metadata));
         ArgumentCaptor<ProducerRecord<String, String>> captor = ArgumentCaptor.forClass(ProducerRecord.class);
         service.publish(new PublishEventRequest(topic, "15", payload()));
         verify(producer).send(captor.capture());
@@ -83,8 +83,8 @@ class EventPublisherServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void respondeConLaUbicacionQueConfirmoKafka() {
-        when(producer.send(any(ProducerRecord.class)))
-                .thenReturn(CompletableFuture.completedFuture(confirmation("requests.events", 2, 42)));
+        RecordMetadata metadata = confirmation("requests.events", 2, 42);
+        when(producer.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(metadata));
 
         PublishedEventResponse response = service.publish(new PublishEventRequest("requests.events", "15", payload()));
 
